@@ -2,6 +2,7 @@ package fs
 
 import (
 	"encoding/binary"
+	"fmt"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -148,11 +149,11 @@ func (d *Writer) Flush() (err error) {
 func (d *Writer) init() {
 	d.err = nil
 	if len(d.Directory) == 0 {
-		d.err = ErrNoDestinationDir
+		d.err = fmt.Errorf("no destination directory provided: dir=%q", d.Directory)
 		return
 	}
 	if !isDirWR(d.Directory) {
-		d.err = ErrDirNoWR
+		d.err = fmt.Errorf("directory doesn't exists or writable: dir=%q", d.Directory)
 		return
 	}
 	if d.bsz = blockSizeOf(d.Directory); d.bsz == 0 {
