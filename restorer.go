@@ -29,7 +29,7 @@ func NewRestorer(config *Config) (*Restorer, error) {
 		config: config.Copy(),
 	}
 	r.once.Do(r.init)
-	return r, nil
+	return r, r.Err
 }
 
 // Restore makes an attempt of restoring operation.
@@ -44,6 +44,7 @@ func (r *Restorer) Restore() error {
 	}
 
 	if r.config.Queue.ErrorRate() > r.config.ErrorRate {
+		r.logf("restore postpone: rate=%.3f allow=%.3f", r.config.Queue.ErrorRate(), r.config.ErrorRate)
 		return nil
 	}
 
@@ -54,8 +55,10 @@ func (r *Restorer) Restore() error {
 	defer atomic.StoreUint32(&r.lock, 0)
 
 	var (
-		err error
-		ver Version
+		err   error
+		ver   Version
+		items int
+		bytes int
 	)
 	for {
 		// Once closing, stop reading new items. The item read on the previous iteration has already been
@@ -70,14 +73,19 @@ func (r *Restorer) Restore() error {
 		if err == io.EOF {
 			// EOF reached, finish current restore attempt.
 			err = nil
+			if items > 0 {
+				r.logf("restore success: items=%d bytes=%d", items, bytes)
+			}
 			break
 		}
 		if err != nil {
 			r.config.MetricsWriter.Fail("read error")
+			r.logf("restore fail: err=%v", err)
 			continue
 		}
 		if ver != r.config.Version {
 			r.config.MetricsWriter.Fail("version mismatch")
+			r.logf("restore fail: err=version mismatch got=%s want=%s", ver, r.config.Version)
 			continue
 		}
 
@@ -85,6 +93,7 @@ func (r *Restorer) Restore() error {
 		var x any
 		if x, err = r.config.Decoder.Decode(r.buf); err != nil {
 			r.config.MetricsWriter.Fail("decode error")
+			r.logf("restore fail: err=%v", err)
 			continue
 		}
 		// Wait until the destination queue can accept the already-read item. On Close the item is not
@@ -95,9 +104,12 @@ func (r *Restorer) Restore() error {
 		// Put item to the destination queue.
 		if err = r.config.Queue.Enqueue(x); err != nil {
 			r.config.MetricsWriter.Fail("enqueue fail")
+			r.logf("restore fail: err=%v", err)
 			break
 		}
 		r.config.MetricsWriter.Restore(len(r.buf))
+		items++
+		bytes += len(r.buf)
 	}
 	return nil
 }
@@ -208,4 +220,10 @@ func (r *Restorer) setStatus(status queue.Status) {
 
 func (r *Restorer) getStatus() queue.Status {
 	return queue.Status(atomic.LoadUint32((*uint32)(&r.status)))
+}
+
+func (r *Restorer) logf(format string, v ...any) {
+	if l := r.config.Logger; l != nil {
+		l.Printf(format, v...)
+	}
 }

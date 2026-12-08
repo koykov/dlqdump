@@ -23,16 +23,15 @@ func (q *Queue) flush(reason flushReason) error {
 
 // Lock-free version of flush method.
 func (q *Queue) flushLF(reason flushReason) (err error) {
-	if l := q.config.Logger; l != nil {
-		msg := "flush by reason '%s'"
-		l.Printf(msg, reason)
-	}
-
 	size := q.config.Writer.Size()
-	if size > 0 {
-		if err = q.config.Writer.Flush(); err != nil {
-			return
-		}
+	if size == 0 {
+		q.logf("flush skip: reason=%s", reason)
+	} else if err = q.config.Writer.Flush(); err != nil {
+		q.m().Fail("flush fail")
+		q.logf("flush fail: reason=%s bytes=%d err=%v", reason, size, err)
+		return
+	} else {
+		q.logf("flush success: reason=%s bytes=%d", reason, size)
 	}
 
 	q.config.MetricsWriter.Flush(reason.String(), int(size))

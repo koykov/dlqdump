@@ -17,7 +17,8 @@ type Queue struct {
 	// Flag that the flush timer is running. Accessed atomically.
 	timerOn uint32
 
-	once sync.Once
+	once     sync.Once
+	dropOnce sync.Once
 
 	// Internal timer. Triggers flush operation according Config.FlushInterval.
 	timer *timer
@@ -50,6 +51,7 @@ func (q *Queue) Enqueue(x any) (err error) {
 	atomic.AddInt64(&q.wlock, 1)
 	defer atomic.AddInt64(&q.wlock, -1)
 	if status := q.getStatus(); status == queue.StatusClose || status == queue.StatusFail {
+		q.dropOnce.Do(func() { q.logf("item drop: queue is closed") })
 		return queue.ErrQueueClosed
 	}
 
@@ -67,6 +69,7 @@ func (q *Queue) Enqueue(x any) (err error) {
 	// Encode item to bytes.
 	q.buf, err = q.c().Encoder.Encode(q.buf[:0], x)
 	if err != nil {
+		q.logf("encode fail: type=%T err=%v", x, err)
 		return
 	}
 
@@ -77,6 +80,7 @@ func (q *Queue) Enqueue(x any) (err error) {
 
 	// Forward encoded item to writer.
 	if _, err = q.c().Writer.Write(q.c().Version, q.buf); err != nil {
+		q.logf("write fail: bytes=%d err=%v", len(q.buf), err)
 		q.m().Fail("write fail")
 		return
 	}
@@ -204,4 +208,10 @@ func (q *Queue) m() MetricsWriter {
 
 func (q *Queue) l() queue.Logger {
 	return q.config.Logger
+}
+
+func (q *Queue) logf(format string, v ...any) {
+	if l := q.l(); l != nil {
+		l.Printf(format, v...)
+	}
 }
